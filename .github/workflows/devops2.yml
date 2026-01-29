@@ -5,56 +5,88 @@ on:
     branches: [ main ]
     paths:
       - src/**
+      - '**.py'
   pull_request:
     branches: [ main ]
     paths:
       - src/**
+      - '**.py'
 
 jobs:
+  lint:
+    name: Pylint
+    runs-on: ubuntu-latest
+    if: ${{ github.event_name == 'pull_request' }}
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.13"]
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v4
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pylint
+
+      - name: Analysing the code with pylint
+        run: |
+          pylint $(git ls-files '*.py')
+
   build:
     name: build and push Docker image
     runs-on: ubuntu-latest
-    steps: 
-      # 1 
-      - uses: actions/checkout@v4
-      # 2  
+    needs: lint
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Login to DockerHub
-        uses: docker/login-action@v3 
+        uses: docker/login-action@v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-      # 3   
+
       - name: Build and push Docker image
         uses: docker/build-push-action@v5
         with:
           context: .
-          push: true 
-          tags: ${{ secrets.DOCKERHUB_USERNAME }}/galeria:latest
+          push: true
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/galeria:latest
+            ${{ secrets.DOCKERHUB_USERNAME }}/galeria:${{ github.sha }}
+
   aws:
     name: Deploy image to aws
     needs: build
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
-    # 1
-    - name: copy docker compose via ssh key  
-      uses: appleboy/scp-action@v0.1.7
-      with:
-        host: ${{ secrets.AWS_HOSTNAME }}
-        username: ${{ secrets.AWS_USERNAME }}
-        port: 22 # ${{ secrets.PORT }}
-        key: ${{ secrets.AWS_PRIVATEKEY }}
-        source: "docker-compose.yml"
-        target: /home/admin
-    # 2
-    - name: script deploy docker services 
-      uses: appleboy/ssh-action@v1.0.3
-      with:
-        host: ${{ secrets.AWS_HOSTNAME }}
-        username: ${{ secrets.AWS_USERNAME }}
-        key: ${{ secrets.AWS_PRIVATEKEY }}
-        port: 22  # ${{ secrets.PORT }}
-        script: |
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: copy docker compose via ssh key
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.AWS_HOSTNAME }}
+          username: ${{ secrets.AWS_USERNAME }}
+          port: 22
+          key: ${{ secrets.AWS_PRIVATEKEY }}
+          source: "docker-compose.yml"
+          target: /home/admin
+
+      - name: script deploy docker services
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.AWS_HOSTNAME }}
+          username: ${{ secrets.AWS_USERNAME }}
+          key: ${{ secrets.AWS_PRIVATEKEY }}
+          port: 22
+          script: |
             sleep 60
             docker compose down --rmi all
             docker compose up -d
